@@ -47,6 +47,7 @@ Copia `firetv-summary-card.js` in `/config/www/` e aggiungi la risorsa `/local/f
 ## Configurazione
 
 Aggiungi la card **Fire TV** alla dashboard, scegli la tua Fire TV e, in *App da mostrare*, aggiungi, modifica, togli o trascina le app.
+L'elenco da cui scegliere si riempie con le app installate sulla tua Fire TV.
 In YAML basta:
 
 ```yaml
@@ -85,6 +86,8 @@ buttons:
 
 ### App conosciute
 
+Queste hanno già nome, icona e colore; per le altre app installate li scegli tu.
+
 | App | Pacchetto |
 |---|---|
 | Apple TV | `com.apple.atve.amazon.appletv` |
@@ -107,7 +110,7 @@ buttons:
 
 ### Trovare il nome di un'altra app
 
-Apri l'app sulla Fire TV. Poi, in Home Assistant, vai in *Strumenti per sviluppatori → Azioni* ed esegui:
+Di solito non serve, perché le app installate sono già nell'elenco dell'editor. Se ne manca una, apri l'app sulla Fire TV. Poi, in Home Assistant, vai in *Strumenti per sviluppatori → Azioni* ed esegui:
 
 ```yaml
 action: androidtv.adb_command

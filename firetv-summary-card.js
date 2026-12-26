@@ -21,7 +21,7 @@
 (() => {
   const TAG = 'firetv-summary-card';
   if (customElements.get(TAG)) return;
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
 
   // app conosciute: pacchetto → nome, icona, colore e, per alcune, script usato se esiste
   const APPS = {
@@ -42,6 +42,9 @@
     'tv.twitch.android.viewer': { name: 'Twitch', icon: 'mdi:twitch', color: '169,112,255' },
     'org.videolan.vlc': { name: 'VLC', icon: 'mdi:vlc', color: '255,136,0' },
     'com.amazon.firetv.youtube': { name: 'YouTube', icon: 'mdi:youtube', color: '255,61,61' },
+    // own: compaiono nell'elenco dell'editor solo se installate
+    'com.ilbagatta.printview.tv': { name: '3D Print View', icon: 'mdi:printer-3d', color: '124,92,255', own: true },
+    'com.ilbagatta.monitor.tv': { name: 'Monitor Casa', icon: 'mdi:monitor-dashboard', color: '45,212,191', own: true },
   };
   const ROLES = {
     menu: { name: 'Menu', icon: 'mdi:home-variant', color: '56,189,248', script: 'script.firetv_menu' },
@@ -72,6 +75,9 @@
   // app in primo piano e stato della riproduzione (3 = in corso): risponde FTV|pacchetto|stato
   const PROBE = 'A=$(dumpsys window 2>/dev/null | grep mFocusedApp | head -n 1); A=${A%%/*}; A=${A##* }; '
     + 'P=$(dumpsys media_session 2>/dev/null | grep -A 14 "package=$A" | grep -o "PlaybackState {state=[0-9]*" | head -n 1); echo "FTV|$A|${P##*=}"';
+  // app installate che si aprono dalla TV: risponde APPS|pacchetto,pacchetto,...
+  const LIST = 'echo "APPS|$(cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER '
+    + '| grep / | sed "s/^ *//; s/\\/.*//" | sort -u | tr "\\n" ",")"';
   const PROBE_MS = 10000;
   const DOWN = ['off', 'standby', 'unavailable', 'unknown'];
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -326,7 +332,14 @@
   const LABELS = { title: 'Titolo', icon: 'Icona', player: 'Fire TV (integrazione Android Debug Bridge)', tv: 'TV', tv_on: 'Script che accende la TV',
     app: "Sensore dell'app aperta", expanded: "Aperta all'avvio", buttons: 'App da mostrare' };
   const entity = (domain) => ({ entity: { domain } });
-  const SCHEMA = [
+  // elenco delle app: prima quelle installate, poi le altre conosciute
+  const appOptions = (installed) => {
+    const opt = (value, note = '') => ({ value, label: (APPS[value]?.name || value) + note });
+    const byName = (a, b) => Number(!APPS[a.value]) - Number(!APPS[b.value]) || a.label.localeCompare(b.label);
+    const others = Object.keys(APPS).filter((p) => !APPS[p].own && !installed?.includes(p));
+    return [...(installed || []).map((p) => opt(p)).sort(byName), ...others.map((p) => opt(p, installed ? ' (non installata)' : '')).sort(byName)];
+  };
+  const schema = (installed) => [
     { name: 'player', required: true, selector: entity('media_player') },
     { name: 'tv', selector: entity('media_player') },
     { name: 'tv_on', selector: entity('script') },
@@ -336,7 +349,7 @@
     { name: 'expanded', selector: { boolean: {} } },
     { name: 'buttons', selector: { object: { multiple: true, label_field: 'name', description_field: 'package', fields: {
       package: { label: 'App', description: "Scegli dall'elenco o scrivi il nome del pacchetto", selector: { select: { mode: 'dropdown', custom_value: true,
-        options: Object.entries(APPS).map(([value, a]) => ({ value, label: a.name })) } } },
+        options: appOptions(installed) } } },
       role: { label: 'Funzione speciale', description: "Al posto dell'app", selector: { select: { mode: 'dropdown',
         options: [{ value: 'menu', label: 'Menu (Home) / Accendi' }, { value: 'off', label: 'Spegni la Fire TV' }] } } },
       name: { label: 'Nome', description: 'Vuoto = nome dell\'app', selector: { text: {} } },
@@ -354,12 +367,13 @@
       if (!this._hass || !this._config) return;
       if (!this._form) {
         this._form = document.createElement('ha-form');
-        this._form.schema = SCHEMA;
+        this._form.schema = schema(null);
         this._form.computeLabel = (s) => LABELS[s.name] || s.name;
         this._form.addEventListener('value-changed', (e) => { e.stopPropagation(); this._changed(e.detail.value); });
         this.append(this._form);
       }
       this._form.hass = this._hass;
+      this._list();
       // senza `buttons` l'elenco mostra i predefiniti, pronti da modificare
       const list = (this._config.buttons || DEFAULTS).map((b) => {
         const role = roleOf(b || {}), c = rgb(b?.color), out = { ...b, name: resolve(b || {}).name };
@@ -368,6 +382,23 @@
         return out;
       });
       this._form.data = { ...this._config, buttons: list };
+    }
+
+    // chiede alla Fire TV le app installate; la risposta arriva nel suo stato
+    _list() {
+      const id = this._config.player, st = this._hass.states[id];
+      if (id !== this._listOf) { this._listOf = id; this._tries = 0; this._asked = 0; this._installed = null; this._form.schema = schema(null); }
+      if (this._installed || !st) return;
+      const m = /^\s*APPS\|([\w.,]+)\s*$/.exec(st.attributes?.adb_response || '');
+      if (m) {
+        this._installed = m[1].split(',').filter((p) => p.includes('.'));
+        this._form.schema = schema(this._installed);
+      } else if (st.state !== 'unavailable' && this._tries < 3 && Date.now() - this._asked > 4000) {
+        this._tries += 1;
+        this._asked = Date.now();
+        // senza risposta l'elenco resta quello delle app conosciute
+        Promise.resolve(this._hass.callService?.('androidtv', 'adb_command', { entity_id: id, command: LIST }, undefined, false)).catch(() => {});
+      }
     }
 
     _changed(value) {
