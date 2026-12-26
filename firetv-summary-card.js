@@ -1,31 +1,74 @@
 /* firetv-summary-card — bottoni della Fire TV nello stile di growbox-summary-card e print-view-card (senza build).
- * Chiusa: icona, titolo, badge di TV e chiavetta. Un tocco la apre e mostra i bottoni, ognuno lancia uno script.
+ * Chiusa: icona, titolo, badge della TV e dell'app aperta. Un tocco la apre e mostra i bottoni delle app.
  *
  *   type: custom:firetv-summary-card
+ *   player: media_player.fire_tv                    # la Fire TV (integrazione Android Debug Bridge)
+ *   tv: media_player.tv                             # facoltativo: la TV
+ *   tv_on: script.accendi_tv                        # facoltativo: script che accende la TV (senza, media_player.turn_on)
+ *   app: sensor.firetv_app                          # facoltativo: app aperta (attributi package e playing)
  *   title: Fire TV                                  # facoltativo
  *   icon: mdi:television-play                       # facoltativo
- *   tv: media_player.tv                             # facoltativo: la TV
- *   player: media_player.fire_tv                    # la Fire TV (integrazione Android Debug Bridge)
- *   app: sensor.firetv_app                          # facoltativo: app aperta (attributi package e playing)
  *   expanded: true                                  # facoltativo: aperta all'avvio
- *   buttons:                                        # facoltativo: al posto di quelli predefiniti
- *     - { name: Netflix, icon: mdi:netflix, color: "229,57,53", script: script.firetv_netflix }
- *       # package: com.netflix.ninja = il bottone si accende quando l'app e' aperta
- *       # role: menu = con la TV spenta diventa «Accendi»; role: off = attenuato con la chiavetta spenta
+ *   buttons:                                        # facoltativo: le app da mostrare
+ *     - package: com.netflix.ninja                  # nome, icona e colore arrivano da APPS, se l'app e' in elenco
+ *     - { name: Altra, package: com.esempio.app, icon: mdi:star, color: [255, 160, 0], script: script.mio }
+ *     - role: menu                                  # Home della Fire TV; con la TV spenta diventa «Accendi»
+ *     - role: "off"                                 # spegne la chiavetta
+ *
+ * Tutto si configura dall'editor visuale. Un bottone lancia il suo `script`; senza, usa lo script predefinito
+ * (script.firetv_netflix, script.firetv_menu...) se esiste, altrimenti apre l'app via androidtv.adb_command.
  */
 (() => {
   const TAG = 'firetv-summary-card';
   if (customElements.get(TAG)) return;
-  const VERSION = '0.2.0';
+  const VERSION = '0.3.0';
 
-  const BUTTONS = [
-    { name: 'Menu', icon: 'mdi:home-variant', color: '56,189,248', script: 'script.firetv_menu', package: 'com.ilbagatta.menu.tv', role: 'menu' },
-    { name: 'TiviMate', icon: 'mdi:television-guide', color: '129,140,248', script: 'script.firetv_tivimate', package: 'ar.tvplayer.tv' },
-    { name: 'SmartTube', icon: 'mdi:youtube', color: '248,113,113', script: 'script.firetv_smarttube', package: 'org.smarttube.stable' },
-    { name: 'Netflix', icon: 'mdi:netflix', color: '229,57,53', script: 'script.firetv_netflix', package: 'com.netflix.ninja' },
-    { name: 'NordVPN', icon: 'mdi:shield-lock', color: '74,133,255', script: 'script.firetv_nordvpn', package: 'com.nordvpn.android' },
-    { name: 'Spegni', icon: 'mdi:power', color: '148,163,184', script: 'script.firetv_spegni', role: 'off' },
+  // app conosciute: pacchetto → nome, icona, colore e, per alcune, script usato se esiste
+  const APPS = {
+    'com.apple.atve.amazon.appletv': { name: 'Apple TV', icon: 'mdi:apple', color: '203,213,225' },
+    'com.disney.disneyplus': { name: 'Disney+', icon: 'mdi:castle', color: '96,125,255' },
+    'com.esaba.downloader': { name: 'Downloader', icon: 'mdi:download', color: '251,146,60' },
+    'org.jellyfin.androidtv': { name: 'Jellyfin', icon: 'mdi:jellyfish', color: '170,92,195' },
+    'org.xbmc.kodi': { name: 'Kodi', icon: 'mdi:kodi', color: '23,178,231' },
+    'it.mediaset.infinitytv1': { name: 'Mediaset Infinity', icon: 'mdi:infinity', color: '99,132,255' },
+    'com.netflix.ninja': { name: 'Netflix', icon: 'mdi:netflix', color: '229,57,53', script: 'script.firetv_netflix' },
+    'com.nordvpn.android': { name: 'NordVPN', icon: 'mdi:shield-lock', color: '74,133,255', script: 'script.firetv_nordvpn' },
+    'com.plexapp.android': { name: 'Plex', icon: 'mdi:plex', color: '229,160,13' },
+    'com.amazon.firebat': { name: 'Prime Video', icon: 'mdi:movie-open', color: '0,168,225' },
+    'ch.protonvpn.android': { name: 'Proton VPN', icon: 'mdi:shield-lock-outline', color: '139,92,246' },
+    'org.smarttube.stable': { name: 'SmartTube', icon: 'mdi:youtube', color: '248,113,113', script: 'script.firetv_smarttube' },
+    'com.spotify.tv.android': { name: 'Spotify', icon: 'mdi:spotify', color: '30,215,96' },
+    'ar.tvplayer.tv': { name: 'TiviMate', icon: 'mdi:television-guide', color: '129,140,248', script: 'script.firetv_tivimate' },
+    'tv.twitch.android.viewer': { name: 'Twitch', icon: 'mdi:twitch', color: '169,112,255' },
+    'org.videolan.vlc': { name: 'VLC', icon: 'mdi:vlc', color: '255,136,0' },
+    'com.amazon.firetv.youtube': { name: 'YouTube', icon: 'mdi:youtube', color: '255,61,61' },
+  };
+  const ROLES = {
+    menu: { name: 'Menu', icon: 'mdi:home-variant', color: '56,189,248', script: 'script.firetv_menu' },
+    off: { name: 'Spegni', icon: 'mdi:power', color: '148,163,184', script: 'script.firetv_spegni' },
+  };
+  const LAUNCHER = 'com.amazon.tv.launcher';
+  const DEFAULTS = [
+    { name: 'Menu', role: 'menu' },
+    { name: 'TiviMate', package: 'ar.tvplayer.tv' },
+    { name: 'SmartTube', package: 'org.smarttube.stable' },
+    { name: 'Netflix', package: 'com.netflix.ninja' },
+    { name: 'NordVPN', package: 'com.nordvpn.android' },
+    { name: 'Spegni', role: 'off' },
   ];
+  // YAML 1.1 legge `role: off` come false
+  const roleOf = (b) => (b.role === false ? 'off' : ROLES[b.role] ? b.role : null);
+  const known = (b) => ROLES[roleOf(b)] || APPS[b.package] || {};
+  const rgb = (c) => {
+    const v = Array.isArray(c) ? c : String(c ?? '').split(',');
+    return v.length === 3 && v.every((n) => String(n).trim() !== '' && Number(n) >= 0 && Number(n) <= 255) ? v.map(Number).join(',') : null;
+  };
+  // bottone completo: quello che manca arriva dall'app conosciuta
+  const resolve = (b) => {
+    const k = known(b);
+    return { role: roleOf(b), package: b.package || null, name: b.name || k.name || b.package || '?', icon: b.icon || k.icon || 'mdi:application',
+      color: rgb(b.color) || k.color || '148,163,184', script: b.script || null, auto: k.script || null };
+  };
   const DOWN = ['off', 'standby', 'unavailable', 'unknown'];
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -82,30 +125,30 @@
       this._sent = {}; // bottoni appena premuti, finché HA non risponde
     }
 
+    static async getConfigElement() {
+      // ha-form si carica solo con l'editor di una card di HA
+      if (!customElements.get('ha-form')) {
+        const helpers = await window.loadCardHelpers?.();
+        const el = await helpers?.createCardElement({ type: 'entities', entities: [] });
+        await el?.constructor.getConfigElement?.();
+      }
+      return document.createElement(`${TAG}-editor`);
+    }
+
     static getStubConfig(hass) {
       const player = Object.keys(hass?.states || {}).find((id) => id.startsWith('media_player.') && /fire_?tv/.test(id));
       return player ? { player } : {};
     }
 
-    static getConfigForm() {
-      const mp = { entity: { domain: 'media_player' } };
-      const names = { title: 'Titolo', icon: 'Icona', tv: 'TV', player: 'Fire TV', app: "Sensore dell'app aperta", expanded: "Aperta all'avvio" };
-      return {
-        schema: [{ name: 'title', selector: { text: {} } }, { name: 'icon', selector: { icon: {} } }, { name: 'player', selector: mp },
-          { name: 'tv', selector: mp }, { name: 'app', selector: { entity: { domain: 'sensor' } } }, { name: 'expanded', selector: { boolean: {} } }],
-        computeLabel: (s) => names[s.name] || s.name,
-      };
-    }
-
     setConfig(config) {
       if (config?.buttons != null && !Array.isArray(config.buttons)) throw new Error("'buttons' deve essere una lista");
       this._config = { title: 'Fire TV', icon: 'mdi:television-play', ...config };
-      this._buttons = config?.buttons || BUTTONS;
+      this._buttons = (config?.buttons || DEFAULTS).map((b) => resolve(b || {}));
       this._open = !!this._config.expanded;
       this._build();
     }
 
-    getCardSize() { return this._open ? 3 : 1; }
+    getCardSize() { return this._open ? 1 + Math.ceil(this._buttons.length / 3) : 1; }
     getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
 
     set hass(hass) { this._hass = hass; this._update(); }
@@ -122,7 +165,7 @@
             <div class="chev"></div>
           </div>
           <div class="wrap"><div class="inner"><div class="acts">${this._buttons.map((b, i) =>
-            `<button type="button" class="act" data-i="${i}" style="--a:${esc(b.color || '148,163,184')}"><span class="ic"><ha-icon icon="${esc(b.icon)}"></ha-icon></span><span class="n">${esc(b.name)}</span></button>`).join('')}</div></div></div>
+            `<button type="button" class="act" data-i="${i}" style="--a:${b.color}" title="${esc(b.name)}"><span class="ic"><ha-icon icon="${esc(b.icon)}"></ha-icon></span><span class="n">${esc(b.name)}</span></button>`).join('')}</div></div></div>
         </ha-card>`;
       this._card = this.shadowRoot.querySelector('ha-card');
       this._head = this.shadowRoot.querySelector('.head');
@@ -148,32 +191,43 @@
 
     _up(id) { const s = this._hass.states[id]; return !!s && !DOWN.includes(s.state); }
 
+    // script da lanciare: quello indicato, o quello predefinito se esiste
+    _script(b) { return b.script || (b.auto && this._hass.states[b.auto] ? b.auto : null); }
+
+    // app aperta: dal sensore `app` o, se manca, dall'integrazione quando la riporta
+    _app() {
+      const s = this._config.app ? this._hass.states[this._config.app] : null;
+      const p = this._hass.states[this._config.player];
+      const pkg = s ? s.attributes.package : p?.attributes.app_id;
+      if (!pkg) return null;
+      const label = s ? s.state : p.attributes.app_name;
+      return { pkg, name: (label && label !== pkg ? label : APPS[pkg]?.name) || pkg, playing: s ? s.attributes.playing === true : p.state === 'playing' };
+    }
+
     _update() {
       if (!this._hass || !this._card) return;
       // senza `tv` configurata conta solo la chiavetta
       const up = { tv: this._config.tv ? this._up(this._config.tv) : this._up(this._config.player), player: this._up(this._config.player) };
       // app aperta: nome nel badge, colore del suo bottone per alone, icona e badge
-      const app = up.player ? this._hass.states[this._config.app] : null;
-      const known = !!app && !['unknown', 'unavailable', 'Spenta', ''].includes(app.state);
-      const pkg = known ? app.attributes.package : null;
-      const cur = pkg ? this._buttons.find((b) => b.package === pkg) : null;
+      const app = up.player ? this._app() : null;
+      const cur = app ? this._buttons.find((b) => (b.package || (b.role === 'menu' ? (this._script(b) ? 'com.ilbagatta.menu.tv' : LAUNCHER) : null)) === app.pkg) : null;
       this._card.classList.toggle('lit', up.tv && up.player);
       this._card.style.setProperty('--c', cur?.color || '56,189,248');
       const pb = this.shadowRoot.querySelector('.badge[data-k="player"]');
-      pb.querySelector('span').textContent = known ? app.state : 'Stick';
-      pb.dataset.mi = (known ? this._config.app : this._config.player) || '';
-      pb.querySelector('ha-icon').setAttribute('icon', known ? (app.attributes.playing === true ? 'mdi:play' : cur?.icon || 'mdi:application') : 'mdi:usb-flash-drive');
+      pb.querySelector('span').textContent = app ? app.name : 'Stick';
+      pb.dataset.mi = (app && this._config.app) || this._config.player || '';
+      pb.querySelector('ha-icon').setAttribute('icon', app ? (app.playing ? 'mdi:play' : cur?.icon || 'mdi:application') : 'mdi:usb-flash-drive');
       this.shadowRoot.querySelectorAll('.badge').forEach((b) => {
         const on = up[b.dataset.k];
         b.classList.toggle('off', !on);
-        b.title = b.dataset.k === 'tv' ? `TV: ${on ? 'accesa' : 'spenta'}` : `Fire TV Stick: ${on ? (known ? app.state : 'accesa') : 'spenta'}`;
+        b.title = b.dataset.k === 'tv' ? `TV: ${on ? 'accesa' : 'spenta'}` : `Fire TV Stick: ${on ? (app ? app.name : 'accesa') : 'spenta'}`;
       });
       this._acts.forEach((el, i) => {
-        const b = this._buttons[i], st = this._hass.states[b.script];
+        const b = this._buttons[i], script = this._script(b), st = script ? this._hass.states[script] : null;
         const wake = b.role === 'menu' && !up.tv;
         el.classList.toggle('busy', !!this._sent[i] || st?.state === 'on');
         el.classList.toggle('on', !!cur && b === cur && up.tv);
-        el.classList.toggle('missing', !st || st.state === 'unavailable');
+        el.classList.toggle('missing', script ? !st || st.state === 'unavailable' : !this._config.player || !(b.role || b.package));
         el.classList.toggle('dim', b.role === 'off' && !up.player);
         const icon = wake ? 'mdi:power' : b.icon, name = wake ? 'Accendi' : b.name;
         const ic = el.querySelector('ha-icon'), n = el.querySelector('.n');
@@ -186,9 +240,11 @@
       if (this._sent[i] || !this._hass) return;
       this._sent[i] = true;
       this._update();
+      const b = this._buttons[i], script = this._script(b);
       try {
         // turn_on non aspetta la fine dello script: il bottone resta acceso finché lo script è in corso
-        await this._hass.callService('script', 'turn_on', { entity_id: this._buttons[i].script });
+        if (script) await this._hass.callService('script', 'turn_on', { entity_id: script });
+        else await this._adb(b);
       } catch (err) {
         this._fire('hass-notification', { message: err?.message || 'Comando non riuscito' });
       } finally {
@@ -197,11 +253,93 @@
       }
     }
 
+    // senza script: comandi diretti alla chiavetta
+    async _adb(b) {
+      const { player, tv, tv_on: tvOn } = this._config;
+      let command;
+      if (b.role === 'off') command = 'input keyevent 223'; // SLEEP
+      else if (b.role === 'menu') command = 'input keyevent 224; sleep 1; input keyevent 3'; // WAKEUP, HOME
+      else if (/^[A-Za-z][\w]*(\.[\w]+)+$/.test(b.package || '')) command = `input keyevent 224; sleep 1; monkey -p ${b.package} -c android.intent.category.LEANBACK_LAUNCHER --pct-syskeys 0 1`;
+      if (!player) throw new Error('Manca la Fire TV (player) nella configurazione della card');
+      if (!command) throw new Error(`Pacchetto non valido: ${b.package || 'mancante'}`);
+      if (b.role !== 'off' && tv && !this._up(tv)) {
+        // se la TV non si accende la Fire TV va comandata lo stesso
+        const on = tvOn ? this._hass.callService('script', 'turn_on', { entity_id: tvOn }) : this._hass.callService('media_player', 'turn_on', { entity_id: tv });
+        await Promise.resolve(on).catch((err) => this._fire('hass-notification', { message: `TV non accesa: ${err?.message || 'errore'}` }));
+      }
+      await this._hass.callService('androidtv', 'adb_command', { entity_id: player, command });
+    }
+
     _fire(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true })); }
   }
 
+  // editor visuale: il modulo di HA, con l'elenco delle app da aggiungere, modificare, togliere e trascinare
+  const LABELS = { title: 'Titolo', icon: 'Icona', player: 'Fire TV (integrazione Android Debug Bridge)', tv: 'TV', tv_on: 'Script che accende la TV',
+    app: "Sensore dell'app aperta", expanded: "Aperta all'avvio", buttons: 'App da mostrare' };
+  const entity = (domain) => ({ entity: { domain } });
+  const SCHEMA = [
+    { name: 'player', required: true, selector: entity('media_player') },
+    { name: 'tv', selector: entity('media_player') },
+    { name: 'tv_on', selector: entity('script') },
+    { name: 'app', selector: entity('sensor') },
+    { name: 'title', selector: { text: {} } },
+    { name: 'icon', selector: { icon: {} } },
+    { name: 'expanded', selector: { boolean: {} } },
+    { name: 'buttons', selector: { object: { multiple: true, label_field: 'name', description_field: 'package', fields: {
+      package: { label: 'App', description: "Scegli dall'elenco o scrivi il nome del pacchetto", selector: { select: { mode: 'dropdown', custom_value: true,
+        options: Object.entries(APPS).map(([value, a]) => ({ value, label: a.name })) } } },
+      role: { label: 'Funzione speciale', description: "Al posto dell'app", selector: { select: { mode: 'dropdown',
+        options: [{ value: 'menu', label: 'Menu (Home) / Accendi' }, { value: 'off', label: 'Spegni la Fire TV' }] } } },
+      name: { label: 'Nome', description: 'Vuoto = nome dell\'app', selector: { text: {} } },
+      icon: { label: 'Icona', selector: { icon: {} } },
+      color: { label: 'Colore', selector: { color_rgb: {} } },
+      script: { label: 'Script', description: "Facoltativo: lanciato al posto dell'apertura diretta", selector: entity('script') },
+    } } } },
+  ];
+
+  class FireTvSummaryCardEditor extends HTMLElement {
+    setConfig(config) { this._config = config || {}; this._render(); }
+    set hass(hass) { this._hass = hass; this._render(); }
+
+    _render() {
+      if (!this._hass || !this._config) return;
+      if (!this._form) {
+        this._form = document.createElement('ha-form');
+        this._form.schema = SCHEMA;
+        this._form.computeLabel = (s) => LABELS[s.name] || s.name;
+        this._form.addEventListener('value-changed', (e) => { e.stopPropagation(); this._changed(e.detail.value); });
+        this.append(this._form);
+      }
+      this._form.hass = this._hass;
+      // senza `buttons` l'elenco mostra i predefiniti, pronti da modificare
+      const list = (this._config.buttons || DEFAULTS).map((b) => {
+        const role = roleOf(b || {}), c = rgb(b?.color), out = { ...b, name: resolve(b || {}).name };
+        if (role) out.role = role; else delete out.role;
+        if (c) out.color = c.split(',').map(Number); else delete out.color;
+        return out;
+      });
+      this._form.data = { ...this._config, buttons: list };
+    }
+
+    _changed(value) {
+      const config = { ...value };
+      const list = (value.buttons || []).map((b) => {
+        const out = Object.fromEntries(Object.entries(b || {}).filter(([, v]) => v !== '' && v != null));
+        if (!out.name || out.name === '?') { const n = known(out).name; if (n) out.name = n; else delete out.name; }
+        return out;
+      });
+      // finché l'elenco è quello predefinito non si scrive nella configurazione
+      if (!this._config.buttons && JSON.stringify(list) === JSON.stringify(DEFAULTS)) delete config.buttons;
+      else config.buttons = list;
+      for (const k of ['tv', 'tv_on', 'app', 'title', 'icon']) if (config[k] === '' || config[k] == null) delete config[k];
+      this._config = config;
+      this.dispatchEvent(new CustomEvent('config-changed', { detail: { config }, bubbles: true, composed: true }));
+    }
+  }
+
   customElements.define(TAG, FireTvSummaryCard);
+  customElements.define(`${TAG}-editor`, FireTvSummaryCardEditor);
   window.customCards = window.customCards || [];
-  window.customCards.push({ type: TAG, name: 'Fire TV', description: 'Bottoni della Fire TV e stato di TV e chiavetta', preview: false });
+  window.customCards.push({ type: TAG, name: 'Fire TV', description: 'Bottoni delle app della Fire TV, stato della TV e app aperta', preview: false });
   console.info(`%c FIRETV-SUMMARY-CARD %c ${VERSION} `, 'color:#fff;background:#38bdf8;font-weight:600', 'color:#38bdf8;background:transparent');
 })();
