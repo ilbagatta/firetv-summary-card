@@ -61,7 +61,7 @@ player: media_player.fire_tv
 | `player` | La Fire TV (integrazione Android Debug Bridge). **Necessaria.** |
 | `tv` | La TV a cui è collegata. Se è spenta, aprire un'app la accende. |
 | `tv_on` | Script che accende la TV. Senza, si usa `media_player.turn_on` su `tv`. |
-| `app` | Sensore dell'app aperta, se l'integrazione non la riporta ([vedi sotto](#app-aperta)). |
+| `app` | Sensore dell'app aperta, facoltativo ([vedi sotto](#app-aperta)). |
 | `title`, `icon` | Titolo e icona della testata. |
 | `expanded` | `true` = card già aperta all'avvio. |
 | `buttons` | Le app da mostrare, nell'ordine voluto. Senza, sono Menu, TiviMate, SmartTube, Netflix, NordVPN e Spegni. |
@@ -126,16 +126,16 @@ e `firetv_spegni` vengono usati per i bottoni corrispondenti. In quel caso anche
 
 ## App aperta
 
-La card usa l'app riportata dall'integrazione (attributo `app_id`). Se con un'app aperta il badge dice solo «Stick»,
-la tua Fire TV non la riporta e serve un sensore:
+Non c'è nulla da configurare. La card usa l'app riportata dall'integrazione (attributo `app_id`); se manca, la chiede lei alla
+Fire TV ogni 10 secondi, solo mentre la dashboard è visibile e la Fire TV è accesa.
+
+Vuoi l'app aperta anche nelle automazioni, per esempio per abbassare le luci quando parte un film? Serve un sensore, facoltativo:
 
 1. Copia il blocco `template:` di [`examples/firetv_package.yaml`](examples/firetv_package.yaml) in un
    [package](https://www.home-assistant.io/docs/configuration/packages/) di Home Assistant.
 2. Sostituisci ovunque `media_player.fire_tv` con la tua entità.
 3. Controlla la configurazione e riavvia Home Assistant.
-4. Nella card imposta `app: sensor.firetv_app`.
-
-Il sensore interroga la Fire TV ogni 10 secondi, solo quando è accesa.
+4. Nella card imposta `app: sensor.firetv_app`: da quel momento usa il sensore e non fa più richieste sue.
 
 ## Problemi comuni
 
@@ -143,6 +143,7 @@ Il sensore interroga la Fire TV ogni 10 secondi, solo quando è accesa.
 |---|---|
 | La card non compare o dà errore | Ricarica il browser svuotando la cache. Nell'app iOS: *Impostazioni → App Companion → Debug → Reimposta cache frontend*. |
 | Un bottone è attenuato | Lo script indicato non esiste o non è disponibile, oppure manca `player`. «Spegni» è attenuato quando la Fire TV è già spenta. |
+| Il badge dice sempre «Stick» | La card non riesce a leggere l'app aperta: controlla che `player` sia l'entità di Android Debug Bridge e ricarica la pagina. |
 | L'app non si apre | Controlla che sia installata e che il nome del pacchetto sia giusto. |
 | La TV non si accende | Molte TV da spente non rispondono in rete: indica in `tv_on` uno script che la accende, per esempio via infrarossi. |
 | La TV resta su un altro ingresso | La card non cambia ingresso: attiva HDMI-CEC sulla TV, oppure usa uno `script` che lo selezioni. |

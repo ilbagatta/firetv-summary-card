@@ -5,7 +5,7 @@
  *   player: media_player.fire_tv                    # la Fire TV (integrazione Android Debug Bridge)
  *   tv: media_player.tv                             # facoltativo: la TV
  *   tv_on: script.accendi_tv                        # facoltativo: script che accende la TV (senza, media_player.turn_on)
- *   app: sensor.firetv_app                          # facoltativo: app aperta (attributi package e playing)
+ *   app: sensor.firetv_app                          # facoltativo: app aperta (attributi package e playing); senza, la chiede la card
  *   title: Fire TV                                  # facoltativo
  *   icon: mdi:television-play                       # facoltativo
  *   expanded: true                                  # facoltativo: aperta all'avvio
@@ -21,7 +21,7 @@
 (() => {
   const TAG = 'firetv-summary-card';
   if (customElements.get(TAG)) return;
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
 
   // app conosciute: pacchetto → nome, icona, colore e, per alcune, script usato se esiste
   const APPS = {
@@ -69,6 +69,10 @@
     return { role: roleOf(b), package: b.package || null, name: b.name || k.name || b.package || '?', icon: b.icon || k.icon || 'mdi:application',
       color: rgb(b.color) || k.color || '148,163,184', script: b.script || null, auto: k.script || null };
   };
+  // app in primo piano e stato della riproduzione (3 = in corso): risponde FTV|pacchetto|stato
+  const PROBE = 'A=$(dumpsys window 2>/dev/null | grep mFocusedApp | head -n 1); A=${A%%/*}; A=${A##* }; '
+    + 'P=$(dumpsys media_session 2>/dev/null | grep -A 14 "package=$A" | grep -o "PlaybackState {state=[0-9]*" | head -n 1); echo "FTV|$A|${P##*=}"';
+  const PROBE_MS = 10000;
   const DOWN = ['off', 'standby', 'unavailable', 'unknown'];
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -123,6 +127,9 @@
       super();
       this.attachShadow({ mode: 'open' });
       this._sent = {}; // bottoni appena premuti, finché HA non risponde
+      this._seen = null; // ultima app letta dalla card: { pkg, playing }
+      this._fails = 0;
+      this._onVisible = () => this._probe();
     }
 
     static async getConfigElement() {
@@ -151,7 +158,42 @@
     getCardSize() { return this._open ? 1 + Math.ceil(this._buttons.length / 3) : 1; }
     getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
 
-    set hass(hass) { this._hass = hass; this._update(); }
+    set hass(hass) {
+      const first = !this._hass;
+      this._hass = hass;
+      this._update();
+      if (first) this._probe();
+    }
+
+    connectedCallback() {
+      clearInterval(this._timer);
+      this._timer = setInterval(() => this._probe(), PROBE_MS);
+      document.addEventListener('visibilitychange', this._onVisible);
+      this._probe();
+    }
+
+    disconnectedCallback() {
+      clearInterval(this._timer);
+      clearTimeout(this._soon);
+      document.removeEventListener('visibilitychange', this._onVisible);
+    }
+
+    // chiede l'app aperta alla Fire TV, solo se nessun altro la riporta e la pagina è visibile
+    async _probe() {
+      const id = this._config?.player;
+      if (!this._hass || !id || !this.isConnected || document.hidden || this._asking || this._fails >= 3) return;
+      if (this._hass.states[this._config.app] || this._hass.states[id]?.attributes.app_id || !this._up(id)) return;
+      if (this._hass.services && !this._hass.services.androidtv?.adb_command) return;
+      this._asking = true;
+      try {
+        await this._hass.callService('androidtv', 'adb_command', { entity_id: id, command: PROBE }, undefined, false);
+        this._fails = 0;
+      } catch (err) {
+        this._fails += 1; // dopo tre errori di fila smette, fino al prossimo caricamento
+      } finally {
+        this._asking = false;
+      }
+    }
 
     _build() {
       const c = this._config;
@@ -199,6 +241,7 @@
       const s = this._config.app ? this._hass.states[this._config.app] : null;
       const p = this._hass.states[this._config.player];
       const pkg = s ? s.attributes.package : p?.attributes.app_id;
+      if (!pkg && !s && this._seen) return { ...this._seen, name: APPS[this._seen.pkg]?.name || (this._seen.pkg === LAUNCHER ? 'Home' : this._seen.pkg) };
       if (!pkg) return null;
       const label = s ? s.state : p.attributes.app_name;
       return { pkg, name: (label && label !== pkg ? label : APPS[pkg]?.name) || pkg, playing: s ? s.attributes.playing === true : p.state === 'playing' };
@@ -209,6 +252,10 @@
       // senza `tv` configurata conta solo la chiavetta
       const up = { tv: this._config.tv ? this._up(this._config.tv) : this._up(this._config.player), player: this._up(this._config.player) };
       // app aperta: nome nel badge, colore del suo bottone per alone, icona e badge
+      // la risposta arriva nello stato della Fire TV; quelle di altri comandi si ignorano
+      const m = /^\s*FTV\|(\w+(?:\.\w+)+)\|(\d*)\s*$/.exec(this._hass.states[this._config.player]?.attributes.adb_response || '');
+      if (!up.player) this._seen = null;
+      else if (m) this._seen = { pkg: m[1], playing: m[2] === '3' };
       const app = up.player ? this._app() : null;
       const cur = app ? this._buttons.find((b) => (b.package || (b.role === 'menu' ? (this._script(b) ? 'com.ilbagatta.menu.tv' : LAUNCHER) : null)) === app.pkg) : null;
       this._card.classList.toggle('lit', up.tv && up.player);
@@ -250,6 +297,8 @@
       } finally {
         delete this._sent[i];
         this._update();
+        clearTimeout(this._soon);
+        this._soon = setTimeout(() => this._probe(), 3000); // l'app è cambiata: non aspettare il prossimo giro
       }
     }
 
