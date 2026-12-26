@@ -1,0 +1,15 @@
+# AGENTS.md — Fire TV Summary Card
+
+Card Lovelace (`custom:firetv-summary-card`) con i bottoni di una Fire TV. Lingua: **italiano**, risposte brevi.
+
+- `firetv-summary-card.js`: unico file servito, JS puro, **nessuna dipendenza e nessuna build**. Opzioni nel commento in testa, versione in `VERSION`.
+- `examples/firetv_package.yaml`: script e sensore di esempio. La logica dei comandi sta negli script di HA, non nella card.
+- `*.local.*`: file dell'installazione di casa, esclusi da git (`sensore_app.local.yaml` = blocco del sensore da aggiungere al package di HA).
+- Stile ripreso da `growbox-summary-card` e `print-view-card`: alone in alto, badge, corpo richiudibile, icone in un cerchio.
+- App aperta: la dà un sensore che interroga la chiavetta con `androidtv.adb_command`; l'integrazione può non riportarla. Senza sensore il badge dice «Stick».
+
+## Regole
+
+- **La repo è pubblica**: niente host, IP, entità personali o token.
+- Nomi e opzioni compatibili: le dashboard esistenti non vanno toccate.
+- Nuova versione: `VERSION`, commit, tag `v<versione>` e release GitHub (`gh release create v<versione> --title v<versione> --notes "<frase breve>"`; mai `--generate-notes`). HACS propone l'aggiornamento solo con una nuova release.

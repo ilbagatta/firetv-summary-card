@@ -1,0 +1,58 @@
+# Fire TV Summary Card
+
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![Release](https://img.shields.io/github/v/release/ilbagatta/firetv-summary-card)](https://github.com/ilbagatta/firetv-summary-card/releases)
+[![License](https://img.shields.io/github/license/ilbagatta/firetv-summary-card)](LICENSE)
+
+Card Lovelace per comandare una Fire TV: chiusa mostra lo stato della TV e l'app aperta, un tocco la apre sui bottoni delle app.
+Alone, icona e badge prendono il colore dell'app in primo piano. Ogni bottone lancia uno script di Home Assistant.
+
+## Installazione
+
+### HACS
+
+[![Apri la repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ilbagatta&repository=firetv-summary-card&category=plugin)
+
+Il pulsante apre HACS sulla tua istanza di Home Assistant e aggiunge la repository; poi premi **Scarica** e ricarica il browser.
+
+In alternativa, a mano:
+1. HACS → menu ⋮ → *Repository personalizzati* → `https://github.com/ilbagatta/firetv-summary-card`, tipo **Dashboard**.
+2. Installa *Fire TV Summary Card* e ricarica il browser.
+
+### Manuale
+Copia `firetv-summary-card.js` in `/config/www/` e aggiungi la risorsa `/local/firetv-summary-card.js` (tipo *JavaScript module*).
+
+## Cosa serve
+
+- L'integrazione **Android Debug Bridge** collegata alla Fire TV.
+- Uno script per ogni bottone e, per vedere l'app aperta, un sensore: esempio in [`examples/firetv_package.yaml`](examples/firetv_package.yaml).
+
+## Configurazione
+
+```yaml
+type: custom:firetv-summary-card
+player: media_player.fire_tv        # la Fire TV
+tv: media_player.tv                 # opzionale: la TV a cui è collegata
+app: sensor.firetv_app              # opzionale: app aperta (attributi package e playing)
+title: Fire TV                      # opzionale
+icon: mdi:television-play           # opzionale
+expanded: false                     # opzionale: aperta all'avvio
+buttons:                            # opzionale: al posto di quelli predefiniti
+  - name: Netflix
+    icon: mdi:netflix
+    color: "229,57,53"              # rosso,verde,blu
+    script: script.firetv_netflix
+    package: com.netflix.ninja      # il bottone si accende quando l'app è aperta
+  - name: Spegni
+    icon: mdi:power
+    script: script.firetv_spegni
+    role: "off"                     # attenuato con la chiavetta spenta
+```
+
+Con `role: menu` il bottone diventa «Accendi» quando la TV è spenta. Senza `buttons` la card usa `script.firetv_menu`,
+`firetv_tivimate`, `firetv_smarttube`, `firetv_netflix`, `firetv_nordvpn` e `firetv_spegni`; quelli che non esistono appaiono attenuati.
+Tutto tranne `buttons` si imposta anche dall'editor visuale.
+
+## Licenza
+
+GPL-3.0

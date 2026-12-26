@@ -1,0 +1,69 @@
+# Esempio di package per Home Assistant: cambia media_player.fire_tv con la tua entita'.
+script:
+  firetv_netflix:
+    alias: Fire TV - Netflix
+    sequence:
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.fire_tv
+        data:
+          # 224 = WAKEUP: sveglia la chiavetta, non la spegne se e' gia' accesa
+          command: "input keyevent 224; sleep 1; am start -n com.netflix.ninja/.MainActivity"
+
+  firetv_spegni:
+    alias: Fire TV - Spegni
+    sequence:
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.fire_tv
+        data:
+          command: input keyevent 223
+
+# App aperta sulla Fire TV, chiesta alla chiavetta ogni 10 secondi (solo lettura, solo se e' accesa).
+# L'integrazione Android Debug Bridge su questa chiavetta non la riporta.
+template:
+  - triggers:
+      - trigger: time_pattern
+        seconds: "/10"
+      - trigger: state
+        entity_id: media_player.fire_tv
+        to: null
+    actions:
+      - if:
+          - condition: template
+            value_template: "{{ states('media_player.fire_tv') not in ['off', 'unavailable', 'unknown'] }}"
+        then:
+          - action: androidtv.adb_command
+            continue_on_error: true
+            target:
+              entity_id: media_player.fire_tv
+            data:
+              command: >-
+                A=$(dumpsys window 2>/dev/null | grep mFocusedApp | head -n 1); A=${A%%/*}; A=${A##* };
+                P=$(dumpsys media_session 2>/dev/null | grep -A 14 "package=$A" | grep -o "PlaybackState {state=[0-9]*" | head -n 1);
+                echo "FTV|$A|${P##*=}"
+    sensor:
+      - name: Fire TV app
+        unique_id: firetv_app
+        default_entity_id: sensor.firetv_app
+        icon: mdi:application
+        # risposta: FTV|pacchetto|stato (3 = in riproduzione); se non e' la nostra resta il valore di prima
+        state: >-
+          {% set nomi = {
+            'ar.tvplayer.tv': 'TiviMate', 'org.smarttube.stable': 'SmartTube', 'com.netflix.ninja': 'Netflix',
+            'com.nordvpn.android': 'NordVPN', 'com.amazon.tv.launcher': 'Home Amazon', 'com.spotify.tv.android': 'Spotify' } %}
+          {% set r = (state_attr('media_player.fire_tv', 'adb_response') or '') | string %}
+          {% set p = r.split('|') %}
+          {% if states('media_player.fire_tv') in ['off', 'unavailable', 'unknown'] %}Spenta
+          {% elif p | length == 3 and p[0] == 'FTV' and '.' in p[1] %}{{ nomi.get(p[1], p[1]) }}
+          {% else %}{{ this.state | default('unknown') }}{% endif %}
+        attributes:
+          package: >-
+            {% set p = ((state_attr('media_player.fire_tv', 'adb_response') or '') | string).split('|') %}
+            {% if states('media_player.fire_tv') in ['off', 'unavailable', 'unknown'] %}
+            {% elif p | length == 3 and p[0] == 'FTV' and '.' in p[1] %}{{ p[1] }}
+            {% else %}{{ this.attributes.get('package', '') }}{% endif %}
+          playing: >-
+            {% set p = ((state_attr('media_player.fire_tv', 'adb_response') or '') | string).split('|') %}
+            {{ states('media_player.fire_tv') not in ['off', 'unavailable', 'unknown']
+               and p | length == 3 and p[0] == 'FTV' and p[2] | trim == '3' }}

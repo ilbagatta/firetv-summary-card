@@ -1,0 +1,6 @@
+{
+  "name": "Fire TV Summary Card",
+  "filename": "firetv-summary-card.js",
+  "homeassistant": "2025.6.0",
+  "render_readme": true
+}
